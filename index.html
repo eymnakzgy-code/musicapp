@@ -1,0 +1,558 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>NEO-WAVE | Advanced Web Synth</title>
+    <style>
+        :root {
+            --bg: #0f1014;
+            --panel: #1b1e26;
+            --accent: #00f2ff;
+            --accent-glow: rgba(0, 242, 255, 0.4);
+            --secondary: #ff0055;
+            --text: #e0e6ed;
+            --grid-off: #2a2f3a;
+            --grid-on: #00f2ff;
+        }
+
+        * { box-sizing: border-box; user-select: none; }
+        
+        body {
+            margin: 0;
+            padding: 0;
+            background-color: var(--bg);
+            color: var(--text);
+            font-family: 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+            height: 100vh;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            overflow: hidden;
+        }
+
+        /* Overlay for "Click to Start" (AudioContext policy) */
+        #overlay {
+            position: fixed;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(15, 16, 20, 0.95);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            z-index: 100;
+            backdrop-filter: blur(10px);
+            transition: opacity 0.5s;
+        }
+        
+        .start-btn {
+            padding: 20px 50px;
+            font-size: 1.5rem;
+            background: transparent;
+            color: var(--accent);
+            border: 2px solid var(--accent);
+            border-radius: 50px;
+            cursor: pointer;
+            box-shadow: 0 0 20px var(--accent-glow);
+            transition: all 0.3s;
+            text-transform: uppercase;
+            letter-spacing: 2px;
+            font-weight: bold;
+        }
+
+        .start-btn:hover {
+            background: var(--accent);
+            color: var(--bg);
+            box-shadow: 0 0 50px var(--accent);
+        }
+
+        /* Main Interface */
+        .synth-container {
+            width: 900px;
+            max-width: 95%;
+            background: var(--panel);
+            border-radius: 12px;
+            box-shadow: 0 20px 50px rgba(0,0,0,0.5);
+            border: 1px solid #333;
+            display: flex;
+            flex-direction: column;
+            padding: 20px;
+            gap: 20px;
+        }
+
+        /* Visualizer */
+        canvas {
+            width: 100%;
+            height: 100px;
+            background: #111;
+            border-radius: 6px;
+            border-bottom: 2px solid var(--accent);
+        }
+
+        /* Controls Section */
+        .controls-top {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 15px;
+            padding-bottom: 15px;
+            border-bottom: 1px solid #333;
+        }
+
+        .control-group {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        label {
+            font-size: 0.8rem;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            color: #888;
+        }
+
+        /* Sliders */
+        input[type=range] {
+            -webkit-appearance: none;
+            background: transparent;
+            width: 100px;
+        }
+        
+        input[type=range]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            height: 16px; width: 16px;
+            border-radius: 50%;
+            background: var(--accent);
+            margin-top: -6px;
+            cursor: pointer;
+            box-shadow: 0 0 10px var(--accent);
+        }
+
+        input[type=range]::-webkit-slider-runnable-track {
+            width: 100%; height: 4px;
+            background: #333;
+            border-radius: 2px;
+        }
+
+        /* Buttons */
+        .btn {
+            padding: 8px 16px;
+            background: #222;
+            border: 1px solid #444;
+            color: white;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 0.8rem;
+            transition: 0.2s;
+        }
+        .btn:hover { background: #333; border-color: #666; }
+        .btn-play { background: var(--accent); color: var(--bg); border: none; font-weight: bold; }
+        .btn-play.playing { background: var(--secondary); box-shadow: 0 0 15px var(--secondary); color: white; }
+        
+        select {
+            background: #222; color: white; border: 1px solid #444; padding: 5px; border-radius: 4px; outline: none;
+        }
+
+        /* The Grid */
+        .sequencer-grid {
+            display: grid;
+            grid-template-columns: repeat(16, 1fr);
+            gap: 4px;
+        }
+
+        .column {
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+        }
+
+        .note-btn {
+            width: 100%;
+            aspect-ratio: 1.5;
+            background: var(--grid-off);
+            border: none;
+            border-radius: 2px;
+            cursor: pointer;
+            transition: all 0.1s;
+        }
+
+        .note-btn.active {
+            background: var(--grid-on);
+            box-shadow: 0 0 10px var(--accent-glow);
+        }
+
+        /* Playhead Indicator */
+        .column.playing .note-btn {
+            border-left: 2px solid white;
+        }
+        .column.playing .note-btn.active {
+            background: white;
+            box-shadow: 0 0 15px white;
+        }
+
+        .footer {
+            text-align: center;
+            font-size: 0.7rem;
+            color: #555;
+            margin-top: 5px;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="overlay">
+        <h1 style="color:white; font-weight:100; margin-bottom: 20px; font-size: 3rem;">NEO-WAVE</h1>
+        <button class="start-btn" id="startBtn">Initialize System</button>
+        <p style="color: #666; margin-top: 20px;">Use Headphones for Best Experience</p>
+    </div>
+
+    <div class="synth-container">
+        <!-- Visualization -->
+        <canvas id="visualizer"></canvas>
+
+        <!-- Global Controls -->
+        <div class="controls-top">
+            <div class="control-group">
+                <button class="btn btn-play" id="playBtn">PLAY</button>
+                <button class="btn" id="clearBtn">CLEAR</button>
+                <button class="btn" id="randomBtn">RANDOM</button>
+            </div>
+            
+            <div class="control-group">
+                <label>BPM</label>
+                <input type="range" id="bpmSlider" min="60" max="180" value="120">
+                <span id="bpmVal" style="width: 30px; font-size: 0.8rem;">120</span>
+            </div>
+
+            <div class="control-group">
+                <label>Wave</label>
+                <select id="waveType">
+                    <option value="sawtooth">Sawtooth</option>
+                    <option value="square">Square</option>
+                    <option value="triangle">Triangle</option>
+                    <option value="sine">Sine</option>
+                </select>
+            </div>
+        </div>
+
+        <!-- Effect Controls -->
+        <div class="controls-top" style="border:none; padding-bottom:0;">
+            <div class="control-group">
+                <label>Filter Cutoff</label>
+                <input type="range" id="filterCutoff" min="100" max="10000" value="3000">
+            </div>
+            <div class="control-group">
+                <label>Resonance</label>
+                <input type="range" id="filterRes" min="0" max="20" value="5">
+            </div>
+            <div class="control-group">
+                <label>Delay Amt</label>
+                <input type="range" id="delayAmt" min="0" max="0.8" step="0.05" value="0.3">
+            </div>
+        </div>
+
+        <!-- Matrix Grid -->
+        <div class="sequencer-grid" id="grid">
+            <!-- Generated by JS -->
+        </div>
+
+        <div class="footer">
+            NEO-WAVE ENGINE v1.0 | RUNNING LOCALLY
+        </div>
+    </div>
+
+<script>
+    /**
+     * NEO-WAVE AUDIO ENGINE
+     * Uses Web Audio API for high-precision timing and synthesis.
+     */
+
+    // Configuration
+    const STEPS = 16;
+    const ROWS = 8; // Pentatonic Scale over ~1.5 octaves
+    // C Minor Pentatonic Frequencies (High to Low)
+    const FREQUENCIES = [
+        523.25, // C5
+        466.16, // Bb4
+        392.00, // G4
+        349.23, // F4
+        311.13, // Eb4
+        261.63, // C4
+        233.08, // Bb3
+        196.00  // G3
+    ];
+
+    // State
+    let isPlaying = false;
+    let currentStep = 0;
+    let bpm = 120;
+    let nextNoteTime = 0.0;
+    let timerID;
+    let lookahead = 25.0; // ms
+    let scheduleAheadTime = 0.1; // s
+    
+    // Audio Context
+    let audioCtx;
+    let masterGain;
+    let analyser;
+    let filter;
+    let delay;
+    let feedback;
+
+    // Grid Data (0 = off, 1 = on)
+    let gridData = Array(STEPS).fill().map(() => Array(ROWS).fill(0));
+
+    // UI Elements
+    const gridEl = document.getElementById('grid');
+    const startBtn = document.getElementById('startBtn');
+    const playBtn = document.getElementById('playBtn');
+    const overlay = document.getElementById('overlay');
+    const canvas = document.getElementById('visualizer');
+    const canvasCtx = canvas.getContext('2d');
+
+    // --- INITIALIZATION ---
+
+    function initAudio() {
+        const AudioContext = window.AudioContext || window.webkitAudioContext;
+        audioCtx = new AudioContext();
+
+        // Master Chain
+        masterGain = audioCtx.createGain();
+        masterGain.gain.value = 0.4; // Prevent clipping
+
+        // Effects Chain
+        filter = audioCtx.createBiquadFilter();
+        filter.type = 'lowpass';
+        filter.frequency.value = 3000;
+        filter.Q.value = 5;
+
+        // Delay Chain
+        delay = audioCtx.createDelay();
+        delay.delayTime.value = 0.25; // synced to approx tempo
+        feedback = audioCtx.createGain();
+        feedback.gain.value = 0.3;
+
+        // Analyser
+        analyser = audioCtx.createAnalyser();
+        analyser.fftSize = 256;
+
+        // Wiring: Source -> Filter -> Master -> Analyser -> Dest
+        //       +-> Delay -> Feedback -> Filter
+        
+        // This is a simplified routing for ease of code
+        filter.connect(masterGain);
+        filter.connect(delay);
+        delay.connect(feedback);
+        feedback.connect(delay);
+        feedback.connect(masterGain);
+
+        masterGain.connect(analyser);
+        analyser.connect(audioCtx.destination);
+
+        drawVisualizer();
+    }
+
+    // --- SEQUENCER LOGIC ---
+
+    function nextNote() {
+        const secondsPerBeat = 60.0 / bpm;
+        nextNoteTime += 0.25 * secondsPerBeat; // 16th notes
+        currentStep = (currentStep + 1) % STEPS;
+    }
+
+    function scheduleNote(stepNumber, time) {
+        // UI Update (using requestAnimationFrame for sync visuals)
+        requestAnimationFrame(() => {
+            document.querySelectorAll('.column').forEach((col, i) => {
+                if (i === stepNumber) col.classList.add('playing');
+                else col.classList.remove('playing');
+            });
+        });
+
+        // Audio Triggering
+        const colData = gridData[stepNumber];
+        colData.forEach((isActive, rowIdx) => {
+            if (isActive) {
+                playOscillator(FREQUENCIES[rowIdx], time);
+            }
+        });
+    }
+
+    function playOscillator(freq, time) {
+        const osc = audioCtx.createOscillator();
+        const gainNode = audioCtx.createGain();
+
+        osc.type = document.getElementById('waveType').value;
+        osc.frequency.value = freq;
+
+        // Envelope
+        gainNode.gain.setValueAtTime(0, time);
+        gainNode.gain.linearRampToValueAtTime(0.5, time + 0.01); // Attack
+        gainNode.gain.exponentialRampToValueAtTime(0.001, time + 0.3); // Decay
+
+        osc.connect(gainNode);
+        gainNode.connect(filter); // Route through filter
+
+        osc.start(time);
+        osc.stop(time + 0.4);
+        
+        // Garbage collection happens auto, but removing references is good practice in complex apps
+        osc.onended = () => { osc.disconnect(); gainNode.disconnect(); };
+    }
+
+    function scheduler() {
+        while (nextNoteTime < audioCtx.currentTime + scheduleAheadTime) {
+            scheduleNote(currentStep, nextNoteTime);
+            nextNote();
+        }
+        timerID = window.setTimeout(scheduler, lookahead);
+    }
+
+    // --- UI BUILDER ---
+
+    function createGrid() {
+        gridEl.innerHTML = '';
+        for (let i = 0; i < STEPS; i++) {
+            const col = document.createElement('div');
+            col.className = 'column';
+            col.dataset.step = i;
+
+            for (let j = 0; j < ROWS; j++) {
+                const btn = document.createElement('button');
+                btn.className = 'note-btn';
+                if (gridData[i][j]) btn.classList.add('active');
+                
+                btn.addEventListener('click', () => {
+                    gridData[i][j] = !gridData[i][j] ? 1 : 0;
+                    btn.classList.toggle('active');
+                    savePattern();
+                    
+                    // Preview sound on click
+                    if(!isPlaying && gridData[i][j]) {
+                        if(audioCtx.state === 'suspended') audioCtx.resume();
+                        playOscillator(FREQUENCIES[j], audioCtx.currentTime);
+                    }
+                });
+                col.appendChild(btn);
+            }
+            gridEl.appendChild(col);
+        }
+    }
+
+    // --- VISUALIZER ---
+
+    function drawVisualizer() {
+        requestAnimationFrame(drawVisualizer);
+        const bufferLength = analyser.frequencyBinCount;
+        const dataArray = new Uint8Array(bufferLength);
+        analyser.getByteFrequencyData(dataArray);
+
+        const width = canvas.width;
+        const height = canvas.height;
+        canvasCtx.clearRect(0, 0, width, height);
+
+        const barWidth = (width / bufferLength) * 2.5;
+        let barHeight;
+        let x = 0;
+
+        for (let i = 0; i < bufferLength; i++) {
+            barHeight = dataArray[i] / 2;
+            // Neon Colors based on height
+            const r = 0;
+            const g = barHeight + (25 * (i/bufferLength));
+            const b = 255;
+            
+            canvasCtx.fillStyle = `rgb(${r},${g},${b})`;
+            canvasCtx.fillRect(x, height - barHeight, barWidth, barHeight);
+            x += barWidth + 1;
+        }
+    }
+
+    // --- CONTROLS & EVENTS ---
+
+    startBtn.addEventListener('click', () => {
+        initAudio();
+        loadPattern();
+        overlay.style.opacity = '0';
+        setTimeout(() => overlay.style.display = 'none', 500);
+    });
+
+    playBtn.addEventListener('click', () => {
+        if (audioCtx.state === 'suspended') audioCtx.resume();
+
+        isPlaying = !isPlaying;
+        if (isPlaying) {
+            currentStep = 0;
+            nextNoteTime = audioCtx.currentTime;
+            scheduler();
+            playBtn.textContent = 'STOP';
+            playBtn.classList.add('playing');
+        } else {
+            window.clearTimeout(timerID);
+            playBtn.textContent = 'PLAY';
+            playBtn.classList.remove('playing');
+            // Reset visual grid
+            document.querySelectorAll('.column').forEach(c => c.classList.remove('playing'));
+        }
+    });
+
+    document.getElementById('bpmSlider').addEventListener('input', (e) => {
+        bpm = e.target.value;
+        document.getElementById('bpmVal').textContent = bpm;
+    });
+
+    document.getElementById('filterCutoff').addEventListener('input', (e) => {
+        if(filter) filter.frequency.setTargetAtTime(e.target.value, audioCtx.currentTime, 0.1);
+    });
+
+    document.getElementById('filterRes').addEventListener('input', (e) => {
+        if(filter) filter.Q.setTargetAtTime(e.target.value, audioCtx.currentTime, 0.1);
+    });
+
+    document.getElementById('delayAmt').addEventListener('input', (e) => {
+        if(feedback) feedback.gain.setTargetAtTime(e.target.value, audioCtx.currentTime, 0.1);
+    });
+
+    document.getElementById('clearBtn').addEventListener('click', () => {
+        gridData = Array(STEPS).fill().map(() => Array(ROWS).fill(0));
+        createGrid();
+        savePattern();
+    });
+
+    document.getElementById('randomBtn').addEventListener('click', () => {
+        // Generate a random pentatonic melody
+        for(let i=0; i<STEPS; i++) {
+            for(let j=0; j<ROWS; j++) {
+                gridData[i][j] = Math.random() > 0.85 ? 1 : 0;
+            }
+        }
+        createGrid();
+        savePattern();
+    });
+
+    // --- STORAGE ---
+    function savePattern() {
+        localStorage.setItem('neowave_pattern', JSON.stringify(gridData));
+    }
+
+    function loadPattern() {
+        const saved = localStorage.getItem('neowave_pattern');
+        if (saved) {
+            gridData = JSON.parse(saved);
+        }
+        createGrid();
+    }
+
+    // Handle Resize for Canvas
+    window.addEventListener('resize', () => {
+        canvas.width = canvas.parentElement.clientWidth;
+    });
+    // Init canvas size
+    setTimeout(() => canvas.width = canvas.parentElement.clientWidth, 100);
+
+</script>
+</body>
+</html>
